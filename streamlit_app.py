@@ -1,3 +1,4 @@
+from dotenv import load_dotenv
 import streamlit as st
 import json
 from src.chatbot_api import ChatbotAPI
@@ -5,13 +6,8 @@ from src.summary_api import ChatSummaryAPI
 from datetime import datetime
 import base64
 from pathlib import Path
-import asyncio
 import time
 import os
-from ipaddress import ip_address, ip_network
-from streamlit.web.server.websocket_headers import _get_websocket_headers
-import requests
-from typing import Optional
 
 # 페이지 기본 설정
 st.set_page_config(
@@ -102,33 +98,26 @@ st.set_page_config(
 if 'is_authenticated' not in st.session_state:
     st.session_state.is_authenticated = False
 
-# Load whitelist from Streamlit secrets
-try:
-    white_list = st.secrets["whitelist"]["allowed_users"]
-except KeyError:
-    # 개발 환경을 위한 기본값 설정
-    if st.secrets.get("dev_mode", False):
-        st.warning("⚠️ 개발 모드: 기본 화이트리스트를 사용합니다")
-        white_list = [{"name": "테스트사용자"}, {"name": "admin"}]
-        st.session_state.is_authenticated = True  # 개발 모드에서는 자동 인증
-    else:
-        st.error("화이트리스트 설정이 필요합니다. Streamlit secrets에 whitelist 설정을 추가해주세요.")
-        st.stop()
+load_dotenv()
 
-# 화이트리스트 검증 (개발 모드가 아닐 때만)
-if not st.secrets.get("dev_mode", False):
-    user_name = st.text_input("이름 입력")
-    if not user_name:
-        st.warning("이름을 입력해주세요.")
-        st.session_state.is_authenticated = False
-        st.stop()
-    elif not any(u["name"] == user_name for u in white_list):
-        st.error("허용되지 않은 사용자입니다.")
-        st.session_state.is_authenticated = False
-        st.stop()
-    else:
-        st.success(f"{user_name} 접근 허용")
-        st.session_state.is_authenticated = True
+try:
+    white_list = json.loads(os.getenv("allowed_users"))
+except KeyError:
+    st.error("화이트리스트 설정이 필요합니다. .env 파일에 allowed_users 설정을 추가해주세요.")
+
+# 화이트리스트 검증
+user_name = st.text_input("메일 입력")
+if not user_name:
+    st.warning("이름을 입력해주세요.")
+    st.session_state.is_authenticated = False
+    st.stop()
+elif not any(u == user_name for u in white_list):
+    st.error("허용되지 않은 사용자입니다.")
+    st.session_state.is_authenticated = False
+    st.stop()
+else:
+    st.success(f"{user_name} 접근 허용")
+    st.session_state.is_authenticated = True
 
 # 단계 매핑 딕셔너리
 PHASE_MAPPING = {
@@ -397,15 +386,15 @@ if 'current_history' not in st.session_state:
     st.session_state.current_history = []
 if 'assessment_data' not in st.session_state:
     st.session_state.assessment_data = [
-        {"assessmentId": 10, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-        {"assessmentId": 20, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-        {"assessmentId": 30, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-        {"assessmentId": 31, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-        {"assessmentId": 32, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-        {"assessmentId": 33, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-        {"assessmentId": 40, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-        {"assessmentId": 41, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-        {"assessmentId": 50, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False}
+        {"assessmentId": 10, "isValidAnswered": False, "isAssessmentConfirmed": False},
+        {"assessmentId": 20, "isValidAnswered": False, "isAssessmentConfirmed": False},
+        {"assessmentId": 30, "isValidAnswered": False, "isAssessmentConfirmed": False},
+        {"assessmentId": 31, "isValidAnswered": False, "isAssessmentConfirmed": False},
+        {"assessmentId": 32, "isValidAnswered": False, "isAssessmentConfirmed": False},
+        {"assessmentId": 33, "isValidAnswered": False, "isAssessmentConfirmed": False},
+        {"assessmentId": 40, "isValidAnswered": False, "isAssessmentConfirmed": False},
+        {"assessmentId": 41, "isValidAnswered": False, "isAssessmentConfirmed": False},
+        {"assessmentId": 50, "isValidAnswered": False, "isAssessmentConfirmed": False}
     ]
 if 'issue_data' not in st.session_state:
     st.session_state.issue_data = []  # API 스펙에 맞춰 빈 배열로 초기화
@@ -561,62 +550,59 @@ if st.session_state.is_authenticated:
         st.session_state['ai_personality'] = ai_personality
         st.session_state['ai_formality'] = ai_formality
         
-        # 버튼들을 위한 컬럼 생성
-        col1, col2 = st.columns(2)
         
         # 요약 생성 버튼
-        with col1:
-            if st.button("요약 생성"):
-                if len(st.session_state.messages) > 2:
-                    chat_summary_api = ChatSummaryAPI()
-                    input_data = create_summary_input_data()
-                    st.session_state['summary_results'] = chat_summary_api.post_request_via_sse(input_data)
-                    if st.session_state['summary_results']:
-                        st.success("요약 생성 완료!")
-                        st.markdown("summary and report 페이지에서 요약을 확인하세요.")
-                    else:
-                        st.error("요약 생성 실패!")
+        if st.button("요약 생성", use_container_width=True):
+            if len(st.session_state.messages) > 2:
+                chat_summary_api = ChatSummaryAPI()
+                input_data = create_summary_input_data()
+                st.session_state['summary_results'] = chat_summary_api.post_request_via_sse(input_data)
+                if st.session_state['summary_results']:
+                    st.success("요약 생성 완료!")
                 else:
-                    st.warning("먼저 대화를 진행해주세요.")
-        
+                    st.error("요약 생성 실패!")
+            else:
+                st.warning("먼저 대화를 진행해주세요.")
+        if st.session_state['summary_results']:
+            st.caption("report 페이지에서 생성된 요약을 확인하고 리포트를 생성할 수 있습니다.")
+
         # 대화 초기화 버튼
-        with col2:
-            if st.button("대화 초기화", type="secondary"):
-                # 초기화 상태 설정
-                st.session_state.is_resetting = True
-                
-                # 대화 관련 상태 초기화
-                st.session_state.messages = []
-                st.session_state.current_history = []
-                st.session_state.current_phase = 1
-                st.session_state.next_phase = 1
-                st.session_state.is_first_visit = True
-                st.session_state.assessment_data = [
-                    {"assessmentId": 10, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 20, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 30, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 31, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 32, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 33, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 40, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 41, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 50, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False}
-                ]
-                st.session_state.issue_data = []
-                st.session_state.problem_data = {
-                    "observationProblem": [],
-                    "confirmedProblem": []
-                }
-                st.session_state.session_data = {}
-                st.session_state.summary_results = None
-                st.session_state.session_id = int(time.time() * 1000000)
-                
-                # 채팅 화면 초기화
-                chat_placeholder.empty()
-                
-                # JavaScript를 이용한 페이지 새로고침
-                st.success("대화가 초기화되었습니다. 새로운 대화를 시작합니다.")
-                st.rerun()
+        if st.button("대화 초기화", use_container_width=True):
+            # 초기화 상태 설정
+            st.session_state.is_resetting = True
+            
+            # 대화 관련 상태 초기화
+            st.session_state.messages = []
+            st.session_state.current_history = []
+            st.session_state.current_phase = 1
+            st.session_state.next_phase = 1
+            st.session_state.is_first_visit = True
+            st.session_state.assessment_data = [
+                {"assessmentId": 10, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                {"assessmentId": 20, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                {"assessmentId": 30, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                {"assessmentId": 31, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                {"assessmentId": 32, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                {"assessmentId": 33, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                {"assessmentId": 40, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                {"assessmentId": 41, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                {"assessmentId": 50, "isValidAnswered": False, "isAssessmentConfirmed": False}
+            ]
+            st.session_state.issue_data = []
+            st.session_state.problem_data = {
+                "observationProblem": [],
+                "confirmedProblem": []
+            }
+            st.session_state.session_data = {}
+            st.session_state.summary_results = None
+            st.session_state.session_id = int(time.time() * 1000000)
+            
+            # 채팅 화면 초기화
+            chat_placeholder.empty()
+            
+            # JavaScript를 이용한 페이지 새로고침
+            st.success("대화가 초기화되었습니다. 새로운 대화를 시작합니다.")
+            st.rerun()
 
 # API 요청 데이터 생성 함수
 def create_input_data(user_name, user_age, user_school, user_grade, user_class, 
@@ -631,15 +617,15 @@ def create_input_data(user_name, user_age, user_school, user_grade, user_class,
             },
             "issueData": [],
                 "assessmentData": [
-                    {"assessmentId": 10, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 20, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 30, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 31, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 32, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 33, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 40, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 41, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False},
-                    {"assessmentId": 50, "isAssessmentConfirmed": False, "isAssessmentCompleted": False, "isValidAnswered": False}
+                    {"assessmentId": 10, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                    {"assessmentId": 20, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                    {"assessmentId": 30, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                    {"assessmentId": 31, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                    {"assessmentId": 32, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                    {"assessmentId": 33, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                    {"assessmentId": 40, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                    {"assessmentId": 41, "isValidAnswered": False, "isAssessmentConfirmed": False},
+                    {"assessmentId": 50, "isValidAnswered": False, "isAssessmentConfirmed": False}
                 ],
             "attentionLevel": 1
         }
